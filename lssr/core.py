@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
+from stat import S_ISDIR, S_ISLNK
 
 from rich import box
 from rich.table import Table
+from rich.text import Text
 
 from .util import console, ts2dt
 
@@ -55,9 +58,16 @@ def get_options(args: list[str]) -> Options:
 
 
 def get_info_message(items: list[Path]) -> str:
-    dir_count = sum(p.is_dir() for p in items)
-    file_count = len(items) - dir_count
-    return f"{len(items)} items ({dir_count} dirs, {file_count} files)"
+    dir_count = link_count = 0
+    for p in items:
+        mode = p.lstat().st_mode
+        if S_ISDIR(mode):
+            dir_count += 1
+        elif S_ISLNK(mode):
+            link_count += 1
+    file_count = len(items) - dir_count - link_count
+    links = f", {link_count} symlinks" if link_count else ""
+    return f"{len(items)} items ({dir_count} dirs, {file_count} files{links})"
 
 
 def colored(p: Path) -> str:
@@ -75,11 +85,17 @@ def create_table(items: list[Path]) -> Table:
     table.add_column("Last updated")
     table.add_column("Size", justify="right")
     for i, p in enumerate(items, start=1):
+        info = p.lstat()
+        name: str | Text
+        if S_ISLNK(info.st_mode):
+            name = Text(f"{p.name} -> {os.readlink(p)}", style="cyan")
+        else:
+            name = colored(p) + p.name
         table.add_row(
             str(i),
-            colored(p) + p.name,
-            ts2dt(p.stat().st_mtime),
-            f"{p.stat().st_size:,}",
+            name,
+            ts2dt(info.st_mtime),
+            f"{info.st_size:,}",
         )
     return table
 
@@ -90,12 +106,13 @@ def get_sorted_items(
     sort_mode: SortMode = SortMode.DEFAULT,
 ) -> list[Path]:
     def get_sort_key(p: Path):
-        if sort_mode == SortMode.DEFAULT:
-            return (p.is_file(), p.name)
+        info = p.lstat()
+        by_name = (not S_ISDIR(info.st_mode), p.name)
         if sort_mode == SortMode.MTIME:
-            return (-p.stat().st_mtime_ns, p.is_file(), p.name)
+            return (-info.st_mtime_ns, *by_name)
         if sort_mode == SortMode.SIZE:
-            return (-p.stat().st_size, p.is_file(), p.name)
+            return (-info.st_size, *by_name)
+        return by_name
 
     return sorted(target_path.iterdir(), key=get_sort_key, reverse=reverse)
 
@@ -110,6 +127,11 @@ def get_target_strpath(args: list[str]) -> str:
 def main(args: list[str]) -> None:
     target_path = Path(get_target_strpath(args))
     options = get_options(args)
+
+    if target_path.is_symlink():
+        console.print(Text(f"{target_path.name} is a symlink."))
+        console.print(create_table([target_path]))
+        return
 
     if not target_path.exists():
         sys.exit(f"{target_path}: No such file or directory")
