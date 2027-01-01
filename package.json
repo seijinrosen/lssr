@@ -7,7 +7,7 @@
   },
   "devDependencies": {
     "cspell": "^9.4.0",
-    "prettier": "^3.7.4",
+    "prettier": "^3.10.3",
     "husky": "^9.1.7"
   }
 }
